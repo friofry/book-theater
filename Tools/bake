@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+if [ "$#" != 3 ]; then
+  echo "Usage: Tools/bake source.epub path/to/art-directory output.epub" >&2
+  exit 2
+fi
+root=$(cd "$(dirname "$0")/.." && pwd)
+temp=$(mktemp -d)
+trap 'find "$temp" -type f -exec rm {} +; rmdir "$temp"' EXIT
+unset SDKROOT IPHONEOS_DEPLOYMENT_TARGET MACOSX_DEPLOYMENT_TARGET
+xcrun --sdk macosx swiftc -import-objc-header "$root/Reader/Bridge.h" \
+  "$root/Reader/Pages.swift" "$root/Reader/EPUB.swift" "$root/Reader/Scenery.swift" \
+  "$root/Tools/main.swift" -lz -o "$temp/render"
+"$temp/render" "$1" "$2" "$temp"
+/usr/bin/python3 "$root/Tools/pack.py" "$@" "$temp"
