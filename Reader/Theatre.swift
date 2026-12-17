@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 extension UIColor {
-  static let paper = UIColor(red: 0.986, green: 0.966, blue: 0.921, alpha: 1)
-  static let ink = UIColor(red: 0.19, green: 0.145, blue: 0.115, alpha: 1)
+  static let paper = UIColor.white
+  static let ink = UIColor(white: 0.08, alpha: 1)
   static let wine = UIColor(red: 0.48, green: 0.155, blue: 0.135, alpha: 1)
 }
 extension Color {
@@ -95,16 +95,17 @@ struct Plate: View {
   let scene: Illustration
   let cards: [CardPrint]
   @ObservedObject var curtain: Curtain
-  var expanded = false
+  var theme: PageTheme = .original
   var body: some View {
     GeometryReader { proxy in
-      let compact = proxy.size.height < 380 || expanded
+      let compact = proxy.size.height < 380
       VStack(spacing: 0) {
         Spacer(minLength: 0)
-        if !compact {
-          Text(chapter.part.uppercased()).tracking(2.4).font(.system(size: 12)).foregroundStyle(
-            Color.wine)
-          Text(chapter.title).font(.custom("Georgia", size: 34)).padding(.top, 10)
+        if !compact && (scene.anchor ?? 0) == 0 {
+          Text(chapter.displayPart.uppercased()).tracking(2.4).font(.system(size: 12))
+            .foregroundStyle(
+              Color.wine)
+          Text(chapter.displayTitle).font(.custom("Georgia", size: 34)).padding(.top, 10)
           Ornament().foregroundStyle(Color.brass).padding(.top, 12)
           Spacer(minLength: 15)
         }
@@ -123,6 +124,6 @@ struct Plate: View {
         Spacer(minLength: 0)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }.foregroundStyle(Color.ink).background(Color.paper)
+    }.foregroundStyle(Color(uiColor: theme.ink)).background(Color(uiColor: theme.background))
   }
 }

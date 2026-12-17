@@ -7,9 +7,40 @@ struct Place: Codable, Hashable, Comparable {
   static let cover = Place(chapter: -1, offset: 0)
   static func start(_ index: Int) -> Place { Place(chapter: index, offset: -1) }
   static func < (lhs: Place, rhs: Place) -> Bool {
-    (lhs.chapter, lhs.offset) < (rhs.chapter, rhs.offset)
+    (lhs.chapter, lhs.textOffset, lhs.offset) < (rhs.chapter, rhs.textOffset, rhs.offset)
   }
-  var isPlate: Bool { chapter >= 0 && offset == -1 }
+  // Negative offsets mark a plate just before its text. The opening plate stays -1.
+  var isPlate: Bool { chapter >= 0 && offset < 0 }
+  var textOffset: Int { isPlate ? ~offset : offset }
+}
+
+// Chapter indices are zero-based. Identical chapter titles in different parts
+// never share a group. Each item retains its index in the source gallery.
+struct GalleryIndex {
+  struct Part: Identifiable {
+    let id: Int
+    let title: String
+    var chapters: [Int]
+  }
+  let parts: [Part]
+  let items: [Int: [Int]]
+
+  init(book: Novel, chapters: [Int]) {
+    let groups = Dictionary(grouping: chapters.indices) { chapters[$0] }
+    items = groups
+    var result = [Part]()
+    var start = 0
+    for i in book.chapters.indices {
+      let title = book.chapters[i].part
+      if i == 0 || title != book.chapters[i - 1].part { start = i }
+      guard groups[i] != nil else { continue }
+      if result.last?.id != start {
+        result.append(Part(id: start, title: title.isEmpty ? "Без части" : title, chapters: []))
+      }
+      result[result.count - 1].chapters.append(i)
+    }
+    parts = result
+  }
 }
 
 struct PageOrder {
@@ -19,7 +50,9 @@ struct PageOrder {
     guard (0..<chapterCount).contains(position.chapter) else { return .cover }
     let starts = offsets(position.chapter)
     return Place(
-      chapter: position.chapter, offset: starts.last(where: { $0 <= position.offset }) ?? starts[0])
+      chapter: position.chapter,
+      offset: starts.last(where: { Place(chapter: position.chapter, offset: $0) <= position })
+        ?? starts[0])
   }
   func next(_ page: Place, forward: Bool) -> Place? {
     if page == .cover { return forward ? resolve(.start(0)) : nil }
@@ -36,13 +69,17 @@ struct PageOrder {
   }
 }
 
-struct Illustration: Decodable {
+struct Illustration: Codable {
   let chapter: Int
   let file: String
   let title: String?
   let caption: String
   let excerpt: String?
   let layers: [Flat]
+  var anchor: Int?
+  var number: Int?
+  var plateNumber: Int { number ?? chapter }
+  var place: Place { Place(chapter: chapter - 1, offset: ~(anchor ?? 0)) }
 }
 struct Portrait: Decodable {
   let name: String
@@ -62,8 +99,8 @@ struct Arrival {
 
 // Coordinates are in the print's native pixels. The hinge can sit in front
 // of the printed object, and scenery can extend above the source sheet.
-struct Flat: Decodable {
-  enum Drawing: String, Decodable {
+struct Flat: Codable {
+  enum Drawing: String, Codable {
     case book, print
   }
   let drawing: Drawing?
@@ -126,5 +163,21 @@ struct Fold {
     }
     outgoing = opening(1 - p)
     incoming = opening(p)
+  }
+}
+
+// Map the display normal relative to its resting orientation to the same
+// viewing angles as the pointer. Saturate at roughly 15 degrees of tilt.
+enum SceneTilt {
+  static func aim(x: Double, y: Double, quarterTurns: Int) -> CGPoint {
+    var horizontal = x, vertical = y
+    switch quarterTurns {
+    case 1: (horizontal, vertical) = (-y, x)
+    case 2: (horizontal, vertical) = (-x, -y)
+    case 3: (horizontal, vertical) = (y, -x)
+    default: break
+    }
+    func bounded(_ value: Double) -> Double { max(-1, min(1, value / 0.26)) }
+    return CGPoint(x: bounded(horizontal) * 0.115, y: -bounded(vertical) * 0.0525)
   }
 }

@@ -21,11 +21,23 @@ struct Contents: View {
       VStack {
         Picker("Раздел", selection: $section) {
           Text("Главы").tag(Section.chapters)
-          if !model.scenes.isEmpty { Text("Галерея").tag(Section.scenes) }
+          if !model.plates.isEmpty { Text("Галерея").tag(Section.scenes) }
           Text("Закладки · \(model.bookmarks.count)").tag(Section.marks)
         }.pickerStyle(.segmented).padding(.horizontal)
         if section == .scenes {
-          Gallery(model: model) { navigate(.start($0)) }
+          if !model.pictures.isEmpty && !model.scenes.isEmpty {
+            Picker("Иллюстрации", selection: $model.useOriginals) {
+              Text("Театр · \(model.scenes.count)").tag(false)
+              Text("Оригиналы · \(model.book.pictures.count)").tag(true)
+            }.pickerStyle(.segmented).padding(.horizontal)
+          }
+          if model.useOriginals {
+            OriginalGallery(book: model.book, focus: model.place.chapter) { i in
+              navigate(model.book.pictures[i].place(in: model.book))
+            }
+          } else {
+            Gallery(model: model, select: navigate)
+          }
         } else {
           List {
             if section == .marks {
@@ -50,7 +62,8 @@ struct Contents: View {
                     row(.start(index), marked: false)
                   }
                 } label: {
-                  Text(part.isEmpty ? "Содержание" : part).font(.custom("Georgia", size: 19))
+                  Text(part.isEmpty ? "Содержание" : ChapterHeading.part(part)).font(
+                    .custom("Georgia", size: 19))
                 }
               }
             }
@@ -61,16 +74,19 @@ struct Contents: View {
         section == .scenes ? "Галерея иллюстраций" : "Оглавление"
       )
       .navigationBarTitleDisplayMode(.inline)
+      .toolbarBackground(Color.white, for: .navigationBar)
+      .toolbarBackground(.visible, for: .navigationBar)
+      .toolbarColorScheme(.light, for: .navigationBar)
       .toolbar { Button("Готово") { dismiss() } }
       .onAppear { open.insert(model.current?.part ?? parts.first ?? "") }
     }
   }
   private func description(for target: Place, marked: Bool) -> (title: String, preview: String) {
     let chapter = model.book.chapters[target.chapter]
-    let heading = "\(chapter.part) · \(chapter.title)"
+    let heading = chapter.label(at: target.chapter, includingPart: marked)
     let string = chapter.text as NSString
-    let start = min(string.length, max(0, target.offset - chapter.title.utf16.count - 1))
-    return (marked ? heading : chapter.title, String(string.substring(from: start).prefix(90)))
+    let start = min(string.length, max(0, target.textOffset - chapter.title.utf16.count - 1))
+    return (heading, String(string.substring(from: start).prefix(90)))
   }
 
   private func navigate(_ target: Place) {
@@ -92,7 +108,7 @@ struct Contents: View {
             Text(label.preview).font(.caption).foregroundStyle(.secondary).lineLimit(1)
           }
           Spacer()
-          if model.scenes[target.chapter] != nil { Image(systemName: "theatermasks") }
+          if model.scenes[.start(target.chapter)] != nil { Image(systemName: "theatermasks") }
           if model.place.chapter == target.chapter && !marked { Image(systemName: "checkmark") }
         }
       }
@@ -110,10 +126,14 @@ struct Portraits: View {
           ForEach(cast.indices, id: \.self) { i in
             let person = cast[i]
             VStack(spacing: 12) {
-              if let image = portrait(i) {
-                Image(uiImage: image).resizable().scaledToFill().frame(width: 136, height: 155)
-                  .clipShape(Ellipse())
-                  .overlay(Ellipse().stroke(Color.brass, lineWidth: 1))
+              if let image = Repertory.portrait(
+                i, in: Edition.resource("cast.png").deletingLastPathComponent())
+              {
+                Image(uiImage: UIImage(cgImage: image)).resizable().scaledToFill().frame(
+                  width: 136, height: 155
+                )
+                .clipShape(Ellipse())
+                .overlay(Ellipse().stroke(Color.brass, lineWidth: 1))
               }
               Text(person.name).font(.custom("Georgia", size: 24))
               HStack {
@@ -138,131 +158,332 @@ struct Portraits: View {
       .toolbar { Button("Готово") { dismiss() } }
     }
   }
-  private func portrait(_ i: Int) -> UIImage? {
-    let url = Edition.resource(i < 6 ? "cast.png" : "family.png")
-    guard let image = UIImage(contentsOfFile: url.path)?.cgImage else { return nil }
-    let w = image.width / 3
-    let h = image.height / (i < 6 ? 2 : 1)
-    guard
-      let crop = image.cropping(
-        to: CGRect(x: w * (i % 3), y: i < 6 ? h * (i / 3) : 0, width: w, height: h))
-    else { return nil }
-    return UIImage(cgImage: crop)
+}
+
+// Only the fitted artwork is scrollable. Letterboxing belongs to the viewport.
+final class IllustrationViewer: UIScrollView, UIScrollViewDelegate {
+  let art: UIView
+  private let naturalSize: CGSize
+  private var viewport = CGSize.zero
+  private var pendingPinch: (CGFloat, CGPoint)?
+  var focus = CGPoint(x: 0.5, y: 0.5)
+
+  init(art: UIView, size: CGSize) {
+    self.art = art
+    naturalSize = size
+    super.init(frame: .zero)
+    contentInsetAdjustmentBehavior = .never
+    showsHorizontalScrollIndicator = false
+    showsVerticalScrollIndicator = false
+    maximumZoomScale = 4
+    bouncesZoom = false
+    delegate = self
+    addSubview(art)
+    let double = UITapGestureRecognizer(target: self, action: #selector(doubleTap(_:)))
+    double.numberOfTapsRequired = 2
+    addGestureRecognizer(double)
+  }
+  required init?(coder: NSCoder) { fatalError("No storyboard") }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window != nil, let (scale, point) = pendingPinch { magnify(scale, at: point) }
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    guard bounds.size != viewport, bounds.width > 0, bounds.height > 0 else { return }
+    viewport = bounds.size
+    zoomScale = 1
+    let fit = min(viewport.width / naturalSize.width, viewport.height / naturalSize.height)
+    art.frame = CGRect(x: 0, y: 0, width: naturalSize.width * fit, height: naturalSize.height * fit)
+    contentSize = art.bounds.size
+    contentOffset = .zero
+    centerArt()
+    if let (scale, point) = pendingPinch { magnify(scale, at: point) }
+  }
+
+  func viewForZooming(in scrollView: UIScrollView) -> UIView? { art }
+  func scrollViewDidZoom(_ scrollView: UIScrollView) { centerArt() }
+
+  private func centerArt() {
+    art.center = CGPoint(
+      x: max(viewport.width, art.frame.width) / 2,
+      y: max(viewport.height, art.frame.height) / 2)
+  }
+
+  // Continue the same two-finger gesture that opened the viewer on the page.
+  func magnify(_ scale: CGFloat, at windowPoint: CGPoint) {
+    guard viewport != .zero, window != nil else {
+      pendingPinch = (scale, windowPoint)
+      return
+    }
+    pendingPinch = nil
+    let point = convert(windowPoint, from: nil)
+    let x = point.x - bounds.minX
+    let y = point.y - bounds.minY
+    zoomScale = min(maximumZoomScale, max(minimumZoomScale, scale))
+    let size = art.frame.size
+    contentOffset = CGPoint(
+      x: max(0, min(size.width - viewport.width, size.width * focus.x - x)),
+      y: max(0, min(size.height - viewport.height, size.height * focus.y - y)))
+  }
+
+  @objc private func doubleTap(_ tap: UITapGestureRecognizer) {
+    let animate = !UIAccessibility.isReduceMotionEnabled
+    if zoomScale > 1 {
+      setZoomScale(1, animated: animate)
+    } else {
+      let point = tap.location(in: art)
+      let w = viewport.width / 2, h = viewport.height / 2
+      zoom(to: CGRect(x: point.x - w / 2, y: point.y - h / 2, width: w, height: h),
+           animated: animate)
+    }
+  }
+}
+
+private struct ZoomSurface: UIViewRepresentable {
+  let viewer: IllustrationViewer
+  func makeUIView(context: Context) -> IllustrationViewer { viewer }
+  func updateUIView(_ view: IllustrationViewer, context: Context) {}
+  static func dismantleUIView(_ view: IllustrationViewer, coordinator: ()) {
+    (view.art as? Stage)?.stop()
   }
 }
 
 struct LargeScene: View {
-  let chapter: Chapter
-  let scene: Illustration
-  let cards: [CardPrint]
-  @Environment(\.dismiss) var dismiss
+  let viewer: IllustrationViewer
+  let close: () -> Void
   @Environment(\.accessibilityReduceMotion) var reduce
-  @StateObject private var curtain = Curtain()
-  @State private var zoom: CGFloat = 1
-  @GestureState private var magnification: CGFloat = 1
   var body: some View {
-    let scale = max(1, min(4, zoom * magnification))
-    VStack {
+    VStack(spacing: 0) {
       HStack {
-        if !reduce {
+        if !reduce, let stage = viewer.art as? Stage {
           Button("Повторить") {
-            zoom = 1
-            curtain.raise()
+            viewer.zoomScale = 1
+            stage.setCue(0, reduced: false)
+            stage.setCue(1, reduced: false)
           }
         }
         Spacer()
-        Button("Готово") { dismiss() }
+        Button("Готово", action: close).keyboardShortcut(.cancelAction)
       }.padding(.horizontal).frame(height: 44)
-      GeometryReader { geo in
-        ScrollView([.vertical, .horizontal], showsIndicators: false) {
-          Plate(chapter: chapter, scene: scene, cards: cards, curtain: curtain, expanded: true)
-            .frame(width: geo.size.width, height: geo.size.height).scaleEffect(scale)
-            .frame(width: geo.size.width * scale, height: geo.size.height * scale)
-            .onTapGesture(count: 2) { zoom = zoom > 1 ? 1 : 2 }
-        }.defaultScrollAnchor(.center)
-          .simultaneousGesture(
-            MagnifyGesture().updating($magnification) { value, state, _ in
-              state = value.magnification
-            }.onEnded { value in zoom = max(1, min(4, zoom * value.magnification)) })
-      }
-    }.background(Color.paper.ignoresSafeArea()).onAppear { curtain.raise() }
+      ZoomSurface(viewer: viewer)
+    }.background(Color.paper.ignoresSafeArea()).tint(.wine)
+      .accessibilityAction(.escape, close)
   }
 }
 
-private struct Gallery: View {
-  @ObservedObject var model: Reading
-  let select: (Int) -> Void
+private struct GroupedGallery<Cell: View>: View {
+  let book: Novel
+  let index: GalleryIndex
+  let columns: [GridItem]
+  let focus: Int?
+  let cell: (Int) -> Cell
+  @State private var part: Int
+  @State private var chapter: Int?
+  let synthetic: Bool
 
+  init(
+    book: Novel, chapters: [Int], columns: [GridItem], focus: Int?,
+    @ViewBuilder cell: @escaping (Int) -> Cell
+  ) {
+    let index = GalleryIndex(book: book, chapters: chapters)
+    self.index = index
+    self.book = book
+    self.columns = columns
+    self.cell = cell
+    self.focus = focus
+    synthetic =
+      book.chapters.first?.title == "Сцена 1"
+      && book.chapters.last?.title == "Сцена \(book.chapters.count)"
+    let target = focus.flatMap { chapters.indices.contains($0) ? chapters[$0] : nil }
+    _part = State(initialValue: index.parts.firstIndex { $0.chapters.contains(target ?? -1) } ?? 0)
+  }
+
+  private func title(_ i: Int) -> String {
+    return synthetic ? "Часть \(i + 1)" : book.chapters[i].label(at: i)
+  }
+
+  var body: some View {
+    if index.parts.indices.contains(part) {
+      let group = index.parts[part]
+      VStack(spacing: 6) {
+        if index.parts.count > 1 || group.chapters.count > 1 {
+          ViewThatFits(in: .horizontal) {
+            HStack { controls(group) }.fixedSize()
+            VStack(spacing: 4) { controls(group) }
+          }.padding(.horizontal, 12).padding(.vertical, 4)
+          Divider()
+        }
+        ScrollViewReader { proxy in
+          ScrollView {
+            LazyVGrid(columns: columns, spacing: 0) {
+              if let chapter {
+                cells(index.items[chapter] ?? [])
+              } else if group.chapters.contains(where: { (index.items[$0]?.count ?? 0) > 1 }) {
+                ForEach(group.chapters, id: \.self) { i in
+                  let items = index.items[i] ?? []
+                  Section {
+                    cells(items)
+                  } header: {
+                    HStack {
+                      Text(title(i)).font(.system(.title3, design: .serif).bold())
+                      Text("\(items.count)").foregroundStyle(.secondary)
+                      Spacer()
+                    }.padding(.top, 16).accessibilityAddTraits(.isHeader)
+                  }
+                }
+              } else {
+                cells(group.chapters.flatMap { index.items[$0] ?? [] })
+              }
+            }.padding(.horizontal, 18)
+            Ornament().foregroundStyle(Color.brass).padding(.vertical, 12)
+          }.id(chapter ?? -group.id - 1)
+            .onAppear { if let focus { proxy.scrollTo(focus, anchor: .center) } }
+        }
+      }
+    }
+  }
+
+  private func cells(_ items: [Int]) -> some View {
+    ForEach(items, id: \.self) { i in cell(i).id(i) }
+  }
+
+  @ViewBuilder private func controls(_ group: GalleryIndex.Part) -> some View {
+    if index.parts.count > 1 {
+      HStack(spacing: 8) {
+        Button {
+          chapter = nil
+          part -= 1
+        } label: {
+          Image(systemName: "chevron.left").frame(width: 28, height: 28)
+        }.disabled(part == 0).accessibilityLabel("Предыдущая часть")
+        Picker(
+          "Часть",
+          selection: Binding(
+            get: { part },
+            set: {
+              chapter = nil
+              part = $0
+            })
+        ) {
+          ForEach(index.parts.indices, id: \.self) { i in
+            Text(ChapterHeading.part(index.parts[i].title)).tag(i)
+          }
+        }.labelsHidden().pickerStyle(.menu).lineLimit(1)
+        Button {
+          chapter = nil
+          part += 1
+        } label: {
+          Image(systemName: "chevron.right").frame(width: 28, height: 28)
+        }.disabled(part + 1 >= index.parts.count).accessibilityLabel("Следующая часть")
+      }.buttonStyle(.plain).padding(.horizontal, 6).background(
+        Color.secondary.opacity(0.08), in: Capsule())
+    }
+    if group.chapters.count > 1 {
+      Picker(synthetic ? "Часть" : "Глава", selection: $chapter) {
+        Text((synthetic ? "Все части" : "Все главы") + " · \(group.chapters.count)").tag(Int?.none)
+        ForEach(group.chapters, id: \.self) { i in
+          Text(title(i)).tag(Optional(i))
+        }
+      }.labelsHidden().pickerStyle(.menu).lineLimit(1)
+    }
+  }
+}
+
+struct OriginalGallery: View {
+  let book: Novel
+  let focus: Int?
+  let select: (Int) -> Void
+  var body: some View {
+    GroupedGallery(
+      book: book, chapters: book.pictures.map(\.chapter),
+      columns: [GridItem(.adaptive(minimum: 155), spacing: 14)],
+      focus: book.pictures.firstIndex { $0.chapter == focus }
+    ) { i in
+      Button {
+        select(i)
+      } label: {
+        VStack {
+          OriginalThumbnail(book: book, index: i, width: 420).frame(height: 155)
+          Text("Рис. \(i+1) · " + book.chapters[book.pictures[i].chapter].displayTitle).font(
+            .caption
+          )
+          .lineLimit(1)
+        }.padding(.vertical, 10)
+      }.buttonStyle(.plain)
+    }
+  }
+}
+
+struct Gallery: View {
+  @ObservedObject var model: Reading
+  var focus: Place? = nil
+  let select: (Place) -> Void
   var body: some View {
     GeometryReader { geo in
       let wide = geo.size.width >= 640
       let columns = wide ? min(3, max(2, Int(geo.size.width / 300))) : 1
-      ScrollViewReader { proxy in
-        ScrollView {
-          LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: 18), count: columns),
-            spacing: 0
-          ) {
-            ForEach(model.scenes.keys.sorted(), id: \.self) { index in
-              if let scene = model.scenes[index] {
-                let chapter = model.book.chapters[index]
-                let current = model.place == .start(index)
-                let vertical = wide || geo.size.width < 360
-                Button {
-                  select(index)
-                } label: {
-                  let layout =
-                    vertical
-                    ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 18))
-                  layout {
-                    Group {
-                      if let thumbnail = model.thumbnail(for: scene) {
-                        Image(uiImage: thumbnail).resizable().scaledToFit()
-                      } else {
-                        Image(systemName: "theatermasks").font(.largeTitle)
-                      }
-                    }
-                    .aspectRatio(Stage.canvas.width / Stage.canvas.height, contentMode: .fit)
-                    .frame(width: vertical ? nil : geo.size.width * 0.47)
-                    .accessibilityHidden(true)
-                    VStack(alignment: vertical ? .center : .leading, spacing: 6) {
-                      Text("№ \(scene.chapter)  ·  \(chapter.part.uppercased())")
-                        .font(.system(size: 11, weight: .medium)).tracking(0.8)
-                        .foregroundStyle(Color.wine)
-                      Text(scene.title ?? chapter.title)
-                        .font(.custom("Georgia", size: 21)).foregroundStyle(Color.ink)
-                        .multilineTextAlignment(vertical ? .center : .leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                      HStack(spacing: 6) {
-                        Text(chapter.title)
-                        if current {
-                          Image(systemName: "checkmark.circle.fill").font(.caption2)
-                            .foregroundStyle(Color.wine).accessibilityLabel("Открыто")
-                        }
-                      }
-                      .font(.custom("Georgia-Italic", size: 15))
-                      .foregroundStyle(Color.ink.opacity(0.7))
-                    }.frame(maxWidth: .infinity, alignment: vertical ? .center : .leading)
-                  }
-                  .padding(.horizontal, 6).padding(.vertical, vertical ? 17 : 11)
-                  .contentShape(Rectangle())
-                }
-                .buttonStyle(GalleryButton())
-                .id(index)
-                .accessibilityHint(scene.caption)
-                .accessibilityAddTraits(current ? .isSelected : [])
-                .overlay(alignment: .bottom) {
-                  Rectangle().fill(Color.brass.opacity(0.45)).frame(height: 0.6)
+      let places = model.scenes.keys.sorted()
+      let position = focus ?? model.place
+      let target =
+        places.lastIndex { $0.chapter == position.chapter && $0 <= position }
+        ?? places.firstIndex { $0.chapter == position.chapter }
+      GroupedGallery(
+        book: model.book, chapters: places.map(\.chapter),
+        columns: Array(repeating: GridItem(.flexible(), spacing: 18), count: columns),
+        focus: target
+      ) { i in
+        let index = places[i]
+        if let scene = model.scenes[index] {
+          let chapter = model.book.chapters[index.chapter]
+          let current = (focus ?? model.place) == index
+          let vertical = wide || geo.size.width < 360
+          Button {
+            select(index)
+          } label: {
+            let layout =
+              vertical
+              ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 18))
+            layout {
+              Group {
+                if let thumbnail = model.thumbnail(for: scene) {
+                  Image(uiImage: thumbnail).resizable().scaledToFit().blendMode(.multiply)
+                } else {
+                  Image(systemName: "theatermasks").font(.largeTitle)
                 }
               }
+              .aspectRatio(Stage.canvas.width / Stage.canvas.height, contentMode: .fit)
+              .frame(width: vertical ? nil : geo.size.width * 0.47)
+              .accessibilityHidden(true)
+              VStack(alignment: vertical ? .center : .leading, spacing: 6) {
+                Text("Рис. \(scene.plateNumber)  ·  \(chapter.displayTitle.uppercased())")
+                  .font(.system(size: 11, weight: .medium)).tracking(0.8)
+                  .foregroundStyle(Color.wine)
+                Text(scene.title ?? chapter.displayTitle)
+                  .font(.custom("Georgia", size: 21)).foregroundStyle(Color.ink)
+                  .multilineTextAlignment(vertical ? .center : .leading)
+                  .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                  if current {
+                    Text("Открыто")
+                    Image(systemName: "checkmark.circle.fill").font(.caption2)
+                      .foregroundStyle(Color.wine).accessibilityLabel("Открыто")
+                  }
+                }
+                .font(.custom("Georgia-Italic", size: 15))
+                .foregroundStyle(Color.ink.opacity(0.7))
+              }.frame(maxWidth: .infinity, alignment: vertical ? .center : .leading)
             }
+            .padding(.horizontal, 6).padding(.vertical, vertical ? 17 : 11)
+            .contentShape(Rectangle())
           }
-          .padding(.horizontal, 18)
-          Ornament().foregroundStyle(Color.brass).padding(.vertical, 12)
-        }
-        .onAppear {
-          if model.scenes[model.place.chapter] != nil {
-            proxy.scrollTo(model.place.chapter, anchor: .center)
+          .buttonStyle(GalleryButton())
+          .accessibilityHint(scene.caption)
+          .accessibilityAddTraits(current ? .isSelected : [])
+          .overlay(alignment: .bottom) {
+            Rectangle().fill(Color.brass.opacity(0.45)).frame(height: 0.6)
           }
         }
       }
