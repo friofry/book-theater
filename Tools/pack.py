@@ -1,4 +1,5 @@
 """Add self-contained paper scenes and ordinary XHTML illustrations to EPUB 3."""
+import base64
 import json
 import os
 import posixpath
@@ -23,13 +24,13 @@ def illustrated_page(source, chapter, picture, caption):
     image = doc.createElementNS(XHTML, 'img')
     image.setAttribute('src', quote(posixpath.relpath(picture, posixpath.dirname(chapter))))
     image.setAttribute('alt', caption)
-    image.setAttribute('style', 'display:block;width:100%;height:auto;margin:1em auto')
+    image.setAttribute('style', 'display:block;width:88%;height:auto;margin:0 auto 0.35em')
     container.appendChild(image)
     body.insertBefore(container, body.firstChild)
     return doc.toxml(encoding='utf-8')
 
 
-def bake(book, art, temp, out):
+def bake(book, art, temp, out, mode):
     if 'META-INF/signatures.xml' in book.namelist() or 'META-INF/encryption.xml' in book.namelist():
         raise ValueError("Use an unsigned, unencrypted EPUB")
     if len(set(book.namelist())) != len(book.namelist()) or sum(i.file_size for i in book.infolist()) > 256_000_000:
@@ -66,7 +67,9 @@ def bake(book, art, temp, out):
     data = (art / 'Scenes.json').read_bytes()
     scenes = json.loads(data)
     sources = json.loads((temp / 'chapters.json').read_text())
-    sheets, pages = set(), {}
+    updates = json.loads((temp / 'numbering.json').read_text())
+    numbered = {path: base64.b64decode(data) for path, data in updates.items()}
+    sheets, pages = {}, {}
     out.writestr('mimetype', b'application/epub+zip', compress_type=ZIP_STORED)
     for scene in scenes:
         n = scene['chapter']
@@ -76,30 +79,40 @@ def bake(book, art, temp, out):
         name = f'plate-{n}.jpg'
         image_id = item(name, 'image/jpeg')
         out.write(temp / name, prefix + name, compress_type=ZIP_STORED)
-        pages[source] = illustrated_page(book.read(source), source, prefix + name, scene['caption'])
-        sheets.add(scene['file'])
-        sheets.update(layer['sheet'] for layer in scene['layers'] if layer.get('sheet'))
-    item('Scenes.json', 'application/json', image_id)
-    out.writestr(prefix + 'Scenes.json', data)
-    for name in sorted(sheets):
-        if Path(name).name != name or not name.endswith('.png') or (art / name).is_symlink():
-            raise ValueError('Expected a local PNG sheet')
-        item(name, 'image/png')
-        out.write(art / name, prefix + name, compress_type=ZIP_STORED)
+        pages[source] = illustrated_page(numbered.get(source) or book.read(source), source, prefix + name, scene['caption'])
+        if mode == 'static':
+            continue
+        for obj, key in [(scene, 'file')] + [(layer, 'sheet') for layer in scene['layers'] if layer.get('sheet')]:
+            original = obj[key]
+            if Path(original).name != original or not original.endswith('.png') or (art / original).is_symlink():
+                raise ValueError('Expected a local PNG sheet')
+            compressed = (temp / original).with_suffix('.heic')
+            file = compressed if compressed.exists() else art / original
+            obj[key] = file.name
+            sheets.setdefault(file, image_id)
+    if mode != 'static':
+        item('Scenes.json', 'application/json', image_id)
+        out.writestr(prefix + 'Scenes.json', json.dumps(scenes, ensure_ascii=False, separators=(',', ':')))
+    for file, fallback in sheets.items():
+        if file.suffix == '.heic':
+            item(file.name, 'image/heic', fallback)
+        else:
+            item(file.name, 'image/png')
+        out.write(file, prefix + file.name, compress_type=ZIP_STORED)
     pages[package] = doc.toxml(encoding='utf-8')
     for name in book.namelist():
         if name != 'mimetype':
-            out.writestr(name, pages[name] if name in pages else book.read(name))
+            out.writestr(name, pages.get(name) or numbered.get(name) or book.read(name))
 
 
-def main(source, art, destination, temp):
+def main(source, art, destination, temp, mode):
     if destination.resolve() == source.resolve():
         raise ValueError("Choose a separate output file")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as work:
         path = Path(work) / 'book.epub'
         with ZipFile(source) as book, ZipFile(path, 'w', ZIP_DEFLATED) as out:
-            bake(book, art, temp, out)
+            bake(book, art, temp, out, mode)
         if path.stat().st_size >= 256_000_000:
             raise ValueError("Output exceeds the reader size limit")
         os.replace(path, destination)
@@ -107,4 +120,4 @@ def main(source, art, destination, temp):
 
 
 if __name__ == '__main__':
-    main(*map(Path, sys.argv[1:]))
+    main(*map(Path, sys.argv[1:5]), sys.argv[5])

@@ -1,7 +1,13 @@
 #!/bin/sh
 set -eu
+mode=compact
+case "${1:-}" in
+  --kindle) mode=kindle; shift ;;
+  --static) mode=static; shift ;;
+  --original) mode=original; shift ;;
+esac
 if [ "$#" != 3 ]; then
-  echo "Usage: Tools/bake source.epub path/to/art-directory output.epub" >&2
+  echo "Usage: Tools/bake [--static|--kindle|--original] source.epub path/to/art-directory output.epub" >&2
   exit 2
 fi
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -11,5 +17,6 @@ unset SDKROOT IPHONEOS_DEPLOYMENT_TARGET MACOSX_DEPLOYMENT_TARGET
 xcrun --sdk macosx swiftc -import-objc-header "$root/Reader/Bridge.h" \
   "$root/Reader/Pages.swift" "$root/Reader/EPUB.swift" "$root/Reader/Scenery.swift" \
   "$root/Tools/main.swift" -lz -o "$temp/render"
-"$temp/render" "$1" "$2" "$temp"
-/usr/bin/python3 "$root/Tools/pack.py" "$@" "$temp"
+"$temp/render" "$1" "$2" "$temp" "$mode"
+[ "$mode" != kindle ] || mode=static
+/usr/bin/python3 "$root/Tools/pack.py" "$@" "$temp" "$mode"

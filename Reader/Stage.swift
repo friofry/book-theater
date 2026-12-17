@@ -1,5 +1,8 @@
 import SwiftUI
 import UIKit
+#if !targetEnvironment(macCatalyst)
+  import CoreMotion
+#endif
 
 struct PopUp: UIViewRepresentable {
   let scene: Illustration
@@ -25,11 +28,10 @@ struct PopUp: UIViewRepresentable {
 private final class Panel {
   let print: CardPrint
   let face = CALayer()
-  let shadow = CALayer()
   let shade = CALayer()
-  let foot = CAShapeLayer()
+  let shadow = CALayer()
 
-  init(_ print: CardPrint, on stage: CALayer) {
+  init(_ print: CardPrint, on stage: CALayer, shadows: CALayer?) {
     self.print = print
     let bounds = CGRect(origin: .zero, size: print.size)
     let isBook = print.flat.drawing == .book
@@ -41,15 +43,11 @@ private final class Panel {
     face.shadowOpacity = isBook ? 0.38 : 0.5
     face.shadowRadius = isBook ? 15 : 6
     if !isBook {
-      shadow.bounds = bounds
-      shadow.anchorPoint = face.anchorPoint
-      let silhouette = CALayer()
-      silhouette.bounds = bounds
-      silhouette.position = CGPoint(x: bounds.midX, y: bounds.midY)
-      silhouette.contents = print.image
-      shadow.mask = silhouette
-      shadow.backgroundColor = face.shadowColor
-      stage.addSublayer(shadow)
+      if let shadows, let projection = print.castShadow() {
+        shadow.bounds = CGRect(x: 0, y: 0, width: projection.width, height: projection.height)
+        shadow.contents = projection
+        shadows.addSublayer(shadow)
+      }
       let mask = CALayer()
       mask.frame = bounds
       mask.contents = print.image
@@ -57,10 +55,6 @@ private final class Panel {
       shade.backgroundColor = UIColor(red: 0.2, green: 0.08, blue: 0.03, alpha: 1).cgColor
       shade.mask = mask
       face.addSublayer(shade)
-      foot.fillColor = UIColor(red: 0.96, green: 0.81, blue: 0.59, alpha: 1).cgColor
-      foot.strokeColor = UIColor(red: 0.60, green: 0.37, blue: 0.20, alpha: 1).cgColor
-      foot.lineWidth = 1.4
-      stage.addSublayer(foot)
     }
     // Flatten each independent hinge before compositing in stage order.
     // Otherwise Core Animation intersects the cards as they rotate.
@@ -81,7 +75,8 @@ private final class Panel {
     // card away from the page around its own bottom edge.
     let dx = isBook ? 0 : x * (cos(yaw) - 1) + z * sin(yaw)
     let dy = isBook ? 0 : (z * cos(yaw) - x * sin(yaw)) * pitch - x * sin(yaw) * 0.14
-    let hinge = CGPoint(x: print.x + dx, y: flat.axis + dy)
+    // Limit parallax at the hinge so the feet stay inside the printed page.
+    let hinge = CGPoint(x: print.x + dx * 0.3, y: flat.axis + dy * 0.3)
     face.position = hinge
     guard !isBook else { return }
 
@@ -91,25 +86,14 @@ private final class Panel {
     camera = CATransform3DRotate(camera, yaw, 0, 1, 0)
     face.transform = CATransform3DRotate(camera, .pi / 2 - rise, 1, 0, 0)
     shade.opacity = Float(0.44 * max(0, cos(rise)))
-    face.shadowOffset = CGSize(width: 3 + 12 * sin(rise), height: 3 + 8 * sin(rise))
-    face.shadowRadius = 2 + 7 * sin(rise)
-
     shadow.position = hinge
+    shadow.opacity = Float(sin(rise))
     shadow.setAffineTransform(
       CGAffineTransform(
-        a: 1, b: -sin(yaw) * 0.14,
-        c: -0.055 * sin(rise), d: -0.060 * sin(rise) + 0.14 * cos(rise), tx: 0, ty: 0))
-    shadow.opacity = Float(0.19 * sin(rise))
-    // Folded card stock at the hinge, visible beside the lower edge.
-    let side: CGFloat = x < 0 ? -1 : 1
-    let edge = min(print.size.width * 0.19, 53) * side
-    let p = UIBezierPath()
-    p.move(to: CGPoint(x: hinge.x + edge, y: hinge.y - 42 * sin(rise)))
-    p.addLine(to: CGPoint(x: hinge.x + edge - 13, y: hinge.y + 8))
-    p.addLine(to: CGPoint(x: hinge.x + edge + 19, y: hinge.y + 10))
-    p.close()
-    foot.path = p.cgPath
-    foot.opacity = flat.drawing == nil ? Float(sin(rise)) : 0
+        a: 1, b: -sin(yaw) * 0.04, c: 0, d: 0.25 + 0.75 * sin(rise), tx: 0, ty: 0))
+    face.shadowOffset = CGSize(width: 2 + 2 * sin(rise), height: 2 + 2 * sin(rise))
+    face.shadowRadius = 2 + 4 * sin(rise)
+    face.shadowOpacity = Float(0.18 + 0.14 * sin(rise))
   }
 }
 
@@ -134,14 +118,110 @@ final class Stage: UIView {
     accessibilityLabel = scene.caption
     accessibilityTraits = .image
     layer.addSublayer(stage)
+    var shadows: CALayer?
     for card in cards {
-      panels.append(Panel(card, on: stage))
+      panels.append(Panel(card, on: stage, shadows: shadows))
+      if let paper = card.pageSurface {
+        let plane = CALayer()
+        plane.frame = CGRect(origin: .zero, size: Self.canvas)
+        let mask = CAShapeLayer()
+        mask.frame = plane.bounds
+        mask.path = paper
+        plane.mask = mask
+        stage.addSublayer(plane)
+        shadows = plane
+      }
       let flat = card.flat
       end = max(end, flat.delay / 1000 + Flat.duration)
     }
     addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover(_:))))
   }
   required init?(coder: NSCoder) { fatalError("No storyboard") }
+
+  var acceptsTilt = true {
+    didSet { if oldValue != acceptsTilt { updateTilt() } }
+  }
+
+  #if !targetEnvironment(macCatalyst)
+    private static let motion = CMMotionManager()
+    private static let observers = NSHashTable<Stage>.weakObjects()
+    private var reference: CMAttitude?
+    private var orientation = UIInterfaceOrientation.unknown
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      let center = NotificationCenter.default
+      center.removeObserver(self, name: UIScene.didActivateNotification, object: nil)
+      center.removeObserver(self, name: UIScene.willDeactivateNotification, object: nil)
+      center.removeObserver(self, name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+      if let scene = window?.windowScene {
+        let refresh = #selector(tiltStateChanged(_:))
+        center.addObserver(self, selector: refresh, name: UIScene.didActivateNotification, object: scene)
+        center.addObserver(self, selector: refresh, name: UIScene.willDeactivateNotification, object: scene)
+        center.addObserver(self, selector: refresh,
+          name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+      }
+      updateTilt()
+    }
+
+    @objc private func tiltStateChanged(_ notification: Notification) {
+      if notification.name == UIScene.willDeactivateNotification { pauseTilt() }
+      else { updateTilt() }
+    }
+
+    private func pauseTilt() {
+      guard Self.observers.contains(self) else { return }
+      Self.observers.remove(self)
+      if Self.observers.allObjects.isEmpty { Self.motion.stopDeviceMotionUpdates() }
+      reference = nil
+      aim = .zero
+      eye = .zero
+      drawStage()
+    }
+
+    private func tilt(_ attitude: CMAttitude) {
+      guard let scene = window?.windowScene else { return }
+      let direction = scene.interfaceOrientation
+      guard let reference, direction == orientation else {
+        orientation = direction
+        reference = attitude.copy() as? CMAttitude
+        aim = .zero
+        if eye != .zero { play() }
+        return
+      }
+      guard let relative = attitude.copy() as? CMAttitude else { return }
+      relative.multiply(byInverseOf: reference)
+      let matrix = relative.rotationMatrix
+      let turns: Int
+      switch direction {
+      case .landscapeRight: turns = 1
+      case .portraitUpsideDown: turns = 2
+      case .landscapeLeft: turns = 3
+      default: turns = 0
+      }
+      let next = SceneTilt.aim(x: matrix.m13, y: matrix.m23, quarterTurns: turns)
+      guard hypot(next.x - aim.x, next.y - aim.y) > 0.0007 else { return }
+      aim = next
+      play()
+    }
+  #endif
+
+  private func updateTilt() {
+    #if !targetEnvironment(macCatalyst)
+      guard acceptsTilt, window?.windowScene?.activationState == .foregroundActive,
+        !reduced, !UIAccessibility.isReduceMotionEnabled,
+        opening == 1 || (opening == nil && (cue ?? 0) > 0),
+        Self.motion.isDeviceMotionAvailable
+      else { pauseTilt(); return }
+      Self.observers.add(self)
+      guard !Self.motion.isDeviceMotionActive else { return }
+      Self.motion.deviceMotionUpdateInterval = 1.0 / 30
+      Self.motion.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: .main) { sample, _ in
+        guard let sample else { return }
+        for stage in Stage.observers.allObjects { stage.tilt(sample.attitude) }
+      }
+    #endif
+  }
 
   override func layoutSubviews() {
     super.layoutSubviews()
@@ -159,6 +239,7 @@ final class Stage: UIView {
     stop()
     opening = value
     elapsed = end * value
+    updateTilt()
     aim = .zero
     eye = .zero
     drawStage()
@@ -170,6 +251,7 @@ final class Stage: UIView {
     let replay = next != 0 && elapsed > 0 && !reduced
     opening = nil
     cue = next
+    updateTilt()
     start = CACurrentMediaTime()
     rewind = replay ? elapsed : 0
     if reduced || next == 0 {

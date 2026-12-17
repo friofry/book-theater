@@ -23,4 +23,18 @@ static inline int expandEPUB(const unsigned char *input, unsigned inputSize,
     return crc32(0, output, outputSize) == checksum;
 }
 
+// Use the same raw DEFLATE format for updated XHTML in an exported copy.
+static inline unsigned compressEPUB(const unsigned char *input, unsigned inputSize,
+                                    unsigned char *output, unsigned capacity) {
+    z_stream s = {0};
+    if (deflateInit2(&s, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -MAX_WBITS, 8,
+                     Z_DEFAULT_STRATEGY) != Z_OK) return 0;
+    s.next_in = (Bytef *)input;
+    s.avail_in = inputSize;
+    s.next_out = output;
+    s.avail_out = capacity;
+    int rc = deflate(&s, Z_FINISH);
+    deflateEnd(&s);
+    return rc == Z_STREAM_END ? (unsigned)s.total_out : 0;
+}
 #endif

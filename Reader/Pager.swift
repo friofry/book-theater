@@ -5,18 +5,51 @@ import UIKit
 final class Leaf: UIHostingController<AnyView> {
   let place: Place
   let curtain = Curtain()
+  private var prints: PrintRow?
+  private var production: (Illustration, [CardPrint])?
+
+  var artworkFrame: CGRect? {
+    guard let art = curtain.stage ?? (prints as UIView?) else { return nil }
+    return art.convert(art.bounds, to: view)
+  }
+
+  func viewer() -> IllustrationViewer? {
+    if let (scene, cards) = production {
+      let stage = Stage(scene: scene, cards: cards)
+      stage.setCue(0, reduced: UIAccessibility.isReduceMotionEnabled)
+      stage.seek(1)
+      return IllustrationViewer(art: stage, size: Stage.canvas)
+    }
+    if let prints {
+      return IllustrationViewer(art: PrintRow(prints.images), size: prints.naturalSize)
+    }
+    return nil
+  }
 
   init(_ place: Place, model: Reading, layout: Typesetter) {
     self.place = place
     let view: AnyView
     if place == .cover {
       view = AnyView(BindingCover(book: model.book))
-    } else if place.isPlate, let scene = model.scenes[place.chapter],
+    } else if let pictures = model.activePictures[place] {
+      let images = pictures.compactMap { $0.image(width: 1800) }
+      if images.isEmpty {
+        view = AnyView(Text("Рисунок недоступен"))
+      } else {
+        let row = PrintRow(images)
+        prints = row
+        view = AnyView(OriginalPrints(row: row)
+          .aspectRatio(row.naturalSize.width / row.naturalSize.height, contentMode: .fit)
+          .padding())
+      }
+    } else if place.isPlate, let scene = model.scenes[place],
       let cards = model.cards(for: scene)
     {
+      production = (scene, cards)
       view = AnyView(
         Plate(
-          chapter: model.book.chapters[place.chapter], scene: scene, cards: cards, curtain: curtain)
+          chapter: model.book.chapters[place.chapter], scene: scene, cards: cards, curtain: curtain,
+          theme: model.theme)
       )
     } else if let page = layout.page(place) {
       view = AnyView(PrintedPage(page: page))
@@ -25,7 +58,7 @@ final class Leaf: UIHostingController<AnyView> {
     }
     super.init(rootView: view)
     safeAreaRegions = []
-    self.view.backgroundColor = .paper
+    self.view.backgroundColor = model.theme.background
   }
   @MainActor required dynamic init?(coder: NSCoder) { fatalError("No storyboard") }
 }
@@ -34,78 +67,48 @@ struct CurlReader: UIViewControllerRepresentable {
   let model: Reading
   let size: CGSize
   let keysEnabled: Bool
+  let open: (IllustrationViewer) -> Void
+  let tapCenter: () -> Void
 
   func makeUIViewController(context: Context) -> TurnController {
     TurnController(model: model, size: size)
   }
   func updateUIViewController(_ controller: TurnController, context: Context) {
     controller.keysEnabled = keysEnabled
+    controller.visible?.curtain.stage?.acceptsTilt = keysEnabled
+    // The opening pinch still belongs to this view until both fingers lift.
+    controller.view.isUserInteractionEnabled = keysEnabled || controller.opening != nil
+    controller.open = open
+    controller.tapCenter = tapCenter
   }
 }
 
-// A moving sheet masks the live leaf below it. A system page curl takes
-// snapshots, which would freeze the hinges until the gesture finishes.
-private final class SheetFold {
-  let mask = CAShapeLayer()
-  let roll = CAGradientLayer()
-  let shadow = CALayer()
-  let back = CAShapeLayer()
+private struct OriginalPrints: UIViewRepresentable {
+  let row: PrintRow
+  func makeUIView(context: Context) -> PrintRow { row }
+  func updateUIView(_ view: PrintRow, context: Context) {}
+}
 
-  init(top: UIView, parent: UIView) {
-    top.layer.mask = mask
-    roll.colors = [
-      UIColor.brown.withAlphaComponent(0.36).cgColor, UIColor.paper.cgColor,
-      UIColor.white.cgColor, UIColor(red: 0.88, green: 0.79, blue: 0.66, alpha: 1).cgColor,
-    ]
-    roll.locations = [0, 0.14, 0.68, 1]
-    roll.mask = back
-    shadow.shadowColor = UIColor(red: 0.19, green: 0.10, blue: 0.05, alpha: 1).cgColor
-    shadow.shadowOpacity = 0.34
-    parent.layer.insertSublayer(shadow, below: top.layer)
-    parent.layer.addSublayer(roll)
+// A group of prints at a single EPUB anchor shares one fitted zoom surface.
+final class PrintRow: UIView {
+  let images: [CGImage]
+  let naturalSize: CGSize
+  init(_ images: [CGImage]) {
+    self.images = images
+    let width = images.reduce(CGFloat.zero) { $0 + CGFloat($1.width) / CGFloat($1.height) }
+    naturalSize = CGSize(width: width, height: 1)
+    super.init(frame: .zero)
+    for image in images { addSubview(UIImageView(image: UIImage(cgImage: image))) }
   }
-
-  func render(_ fold: Fold, in size: CGSize) {
-    let w = size.width
-    let h = size.height
-    let t = fold.exposure
-    let bend = sin(.pi * t)
-    let x = w * (1 - t)
-    let width = min(w * 0.19, h * 0.27) * bend
-    let sign: CGFloat = fold.mirrored ? -1 : 1
-    let left = fold.mirrored ? w : 0
-    let edge = left + sign * x
-    let front = UIBezierPath()
-    front.move(to: CGPoint(x: left, y: 0))
-    front.addLine(to: CGPoint(x: edge, y: 0))
-    front.addQuadCurve(
-      to: CGPoint(x: edge - sign * width * 0.28, y: h),
-      controlPoint: CGPoint(x: edge - sign * width * 0.04, y: h * 0.45))
-    front.addLine(to: CGPoint(x: left, y: h))
-    front.close()
-    mask.path = front.cgPath
-    // The underside tapers at the top of the page.
-    roll.startPoint = CGPoint(x: fold.mirrored ? 1 : 0, y: 0.5)
-    roll.endPoint = CGPoint(x: fold.mirrored ? 0 : 1, y: 0.5)
-    roll.frame = CGRect(x: min(edge, edge - sign * width), y: 0, width: width, height: h)
-    shadow.shadowPath = front.cgPath
-    shadow.shadowRadius = width * 0.13
-    shadow.shadowOffset = CGSize(width: sign * width * 0.085, height: 0)
-    let path = UIBezierPath()
-    path.move(to: CGPoint(x: 0.76 * width, y: 0))
-    path.addLine(to: CGPoint(x: width, y: 0))
-    path.addQuadCurve(
-      to: CGPoint(x: width * 0.72, y: h),
-      controlPoint: CGPoint(x: width * 0.96, y: h * 0.45))
-    path.addLine(to: CGPoint(x: 0, y: h))
-    path.close()
-    if fold.mirrored { path.apply(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: width, ty: 0)) }
-    back.path = path.cgPath
-  }
-
-  func clear() {
-    roll.removeFromSuperlayer()
-    shadow.removeFromSuperlayer()
+  required init?(coder: NSCoder) { fatalError("No storyboard") }
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    var x: CGFloat = 0
+    for (image, printView) in zip(images, subviews) {
+      let width = bounds.height * CGFloat(image.width) / CGFloat(image.height)
+      printView.frame = CGRect(x: x, y: 0, width: width, height: bounds.height)
+      x += width
+    }
   }
 }
 
@@ -114,7 +117,10 @@ final class TurnController: UIViewController, UIGestureRecognizerDelegate {
   let model: Reading
   private(set) var visible: Leaf?
   private var target: Leaf?
-  private var fold: SheetFold?
+  var tapCenter: (() -> Void)?
+  var open: ((IllustrationViewer) -> Void)?
+  private(set) weak var opening: IllustrationViewer?
+  private let shade = UIView()
   private var arrival = Arrival()
   private var progress: CGFloat = 0
   private var clock: CADisplayLink?
@@ -128,15 +134,20 @@ final class TurnController: UIViewController, UIGestureRecognizerDelegate {
   init(model: Reading, size: CGSize) {
     self.model = model
     layout = Typesetter(
-      book: model.book, plates: Set(model.scenes.keys), size: size, fontSize: model.fontSize)
+      book: model.book, plates: model.plates, size: size, fontSize: model.fontSize,
+      style: model.style)
     super.init(nibName: nil, bundle: nil)
     model.turns = self
-    view.backgroundColor = .paper
+    view.backgroundColor = model.theme.background
     view.clipsToBounds = true
-    visible = attach(layout.order.resolve(model.place))
+    visible = attach(layout.order.resolve(model.anchor))
     let pan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
     pan.allowedScrollTypesMask = .continuous
+    pan.maximumNumberOfTouches = 1
     pan.delegate = self
+    let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinch(_:)))
+    pinch.delegate = self
+    view.addGestureRecognizer(pinch)
     view.addGestureRecognizer(pan)
     view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap(_:))))
   }
@@ -195,7 +206,7 @@ final class TurnController: UIViewController, UIGestureRecognizerDelegate {
     if arrival.commit(leaf.place, completed: true) && initial { leaf.curtain.raise() }
     let starts = leaf.place == .cover ? [0] : layout.order.offsets(leaf.place.chapter)
     let n = (starts.firstIndex(of: leaf.place.offset) ?? 0) + 1
-    model.record(leaf.place, page: n, total: starts.count)
+    model.record(leaf.place, page: n, total: starts.count, initial: initial)
   }
 
   private func begin(_ place: Place) {
@@ -203,10 +214,10 @@ final class TurnController: UIViewController, UIGestureRecognizerDelegate {
     let next = attach(place)
     next.view.accessibilityElementsHidden = true
     target = next
-    let state = Fold(from: current.place, to: place, progress: 0)
-    let top = state.destinationOnTop ? next : current
-    view.bringSubviewToFront(top.view)
-    if !reduced { fold = SheetFold(top: top.view, parent: view) }
+    shade.frame = current.view.bounds
+    shade.backgroundColor = .black
+    shade.isUserInteractionEnabled = false
+    current.view.addSubview(shade)
     render(0)
   }
 
@@ -216,13 +227,10 @@ final class TurnController: UIViewController, UIGestureRecognizerDelegate {
     let state = Fold(from: current.place, to: next.place, progress: progress)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    if reduced {
-      let distance = view.bounds.width * (next.place > current.place ? 1 : -1)
-      current.view.transform = CGAffineTransform(translationX: -distance * progress, y: 0)
-      next.view.transform = CGAffineTransform(translationX: distance * (1 - progress), y: 0)
-    } else {
-      fold?.render(state, in: view.bounds.size)
-    }
+    let distance = view.bounds.width * (next.place > current.place ? 1 : -1)
+    current.view.transform = CGAffineTransform(translationX: -distance * progress * 0.32, y: 0)
+    shade.alpha = 0.23 * progress
+    next.view.transform = CGAffineTransform(translationX: distance * (1 - progress), y: 0)
     if current.place.isPlate { current.curtain.seek(reduced ? 1 : state.outgoing) }
     if next.place.isPlate { next.curtain.seek(reduced ? 1 : state.incoming) }
     CATransaction.commit()
@@ -232,7 +240,7 @@ final class TurnController: UIViewController, UIGestureRecognizerDelegate {
     guard let next = target, let current = visible else { return }
     initial = progress
     completing = completed
-    let time = current.place.isPlate || next.place.isPlate ? 1.35 : 0.42
+    let time = model.isAnimated(current.place) || model.isAnimated(next.place) ? 0.46 : 0.21
     duration = time * (completed ? 1 - initial : initial)
     if reduced || duration < 0.015 {
       finish(completed)
@@ -255,14 +263,13 @@ final class TurnController: UIViewController, UIGestureRecognizerDelegate {
     clock = nil
     guard let next = target, let current = visible else { return }
     render(completed ? 1 : 0)
-    fold?.clear()
-    fold = nil
+    shade.removeFromSuperview()
     let old = completed ? current : next
     old.willMove(toParent: nil)
     old.view.removeFromSuperview()
     old.removeFromParent()
     visible = completed ? next : current
-    visible?.view.layer.mask = nil
+    visible?.view.transform = .identity
     visible?.view.accessibilityElementsHidden = false
     target = nil
     if completed { commit(initial: false) }
@@ -273,6 +280,10 @@ final class TurnController: UIViewController, UIGestureRecognizerDelegate {
   }
 
   func step(_ forward: Bool) {
+    if let target, clock != nil {
+      pending = layout.order.next(target.place, forward: forward)
+      return
+    }
     guard target == nil, let current = visible,
       let next = layout.order.next(current.place, forward: forward)
     else { return }
@@ -299,6 +310,9 @@ final class TurnController: UIViewController, UIGestureRecognizerDelegate {
   }
 
   func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    if let pinch = gestureRecognizer as? UIPinchGestureRecognizer {
+      return keysEnabled && target == nil && visible?.artworkFrame?.contains(pinch.location(in: view)) == true
+    }
     guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
     // Mouse events in Catalyst can report a displacement with zero velocity.
     let delta = pan.translation(in: view)
@@ -326,9 +340,31 @@ final class TurnController: UIViewController, UIGestureRecognizerDelegate {
     }
   }
 
+  @objc private func pinch(_ pinch: UIPinchGestureRecognizer) {
+    if pinch.state == .began, let frame = visible?.artworkFrame, let viewer = visible?.viewer() {
+      let point = pinch.location(in: view)
+      viewer.focus = CGPoint(
+        x: (point.x - frame.minX) / frame.width, y: (point.y - frame.minY) / frame.height)
+      opening = viewer
+      open?(viewer)
+    }
+    if pinch.state == .began || pinch.state == .changed {
+      opening?.magnify(pinch.scale, at: pinch.location(in: nil))
+    } else {
+      opening = nil
+      view.isUserInteractionEnabled = keysEnabled
+    }
+  }
+
   @objc private func tap(_ tap: UITapGestureRecognizer) {
+    if target == nil, let visible, let frame = visible.artworkFrame,
+      frame.contains(tap.location(in: view)), let viewer = visible.viewer()
+    {
+      open?(viewer)
+      return
+    }
     let x = tap.location(in: view).x / max(1, view.bounds.width)
-    if x < 0.2 || x > 0.8 { step(x > 0.8) }
+    if x < 0.2 || x > 0.8 { step(x > 0.8) } else { tapCenter?() }
   }
 
   override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {

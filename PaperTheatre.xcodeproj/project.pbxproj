@@ -1,5 +1,29 @@
 // !$*UTF8*$!
 { archiveVersion = 1; classes = {}; objectVersion = 56; objects = {
+	000000000000000000000077 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reader/Gmail.swift; sourceTree = "<group>"; };
+	000000000000000000000076 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reader/SeriesWizard.swift; sourceTree = "<group>"; };
+	0000000000000000000000E7 = { isa = PBXBuildFile; fileRef = 000000000000000000000077; };
+	0000000000000000000000E6 = { isa = PBXBuildFile; fileRef = 000000000000000000000076; };
+	000000000000000000000075 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reader/Studio.swift; sourceTree = "<group>"; };
+	0000000000000000000000E5 = { isa = PBXBuildFile; fileRef = 000000000000000000000075; };
+	000000000000000000000074 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reader/Shelf.swift; sourceTree = "<group>"; };
+	0000000000000000000000E4 = { isa = PBXBuildFile; fileRef = 000000000000000000000074; };
+	000000000000000000000073 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reader/CodexLink.swift; sourceTree = "<group>"; };
+	000000000000000000000078 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reader/ArtSheets.swift; sourceTree = "<group>"; };
+	000000000000000000000079 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reader/CloudShelf.swift; sourceTree = "<group>"; };
+	00000000000000000000007A = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reader/ReadingHistory.swift; sourceTree = "<group>"; };
+	0000000000000000000000E3 = { isa = PBXBuildFile; fileRef = 000000000000000000000073; };
+	0000000000000000000000E8 = { isa = PBXBuildFile; fileRef = 000000000000000000000078; };
+	0000000000000000000000E9 = { isa = PBXBuildFile; fileRef = 000000000000000000000079; };
+	0000000000000000000000EA = { isa = PBXBuildFile; fileRef = 00000000000000000000007A; };
+	000000000000000000000072 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reader/Production.swift; sourceTree = "<group>"; };
+	0000000000000000000000E2 = { isa = PBXBuildFile; fileRef = 000000000000000000000072; };
+	000000000000000000000071 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reader/Casting.swift; sourceTree = "<group>"; };
+	0000000000000000000000E1 = { isa = PBXBuildFile; fileRef = 000000000000000000000071; };
+	000000000000000000000070 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reader/Collections.swift; sourceTree = "<group>"; };
+	0000000000000000000000E0 = { isa = PBXBuildFile; fileRef = 000000000000000000000070; };
+	00000000000000000000006D = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reader/Kindle.swift; sourceTree = "<group>"; };
+	0000000000000000000000D1 = { isa = PBXBuildFile; fileRef = 00000000000000000000006D; };
 	00000000000000000000006C = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reader/Stage.swift; sourceTree = "<group>"; };
 	0000000000000000000000D0 = { isa = PBXBuildFile; fileRef = 00000000000000000000006C; };
 	00000000000000000000006B = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reader/Scenery.swift; sourceTree = "<group>"; };
@@ -27,6 +51,8 @@
     files = ();
     inputPaths = ();
     outputPaths = ("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Book/anna.epub",
+      "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Book/anna-books.epub",
+      "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Book/anna-kindle.epub",
       "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Book/Portraits.json",
       "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Book/cast.png",
       "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Book/family.png");
@@ -37,10 +63,10 @@
 	00000000000000000000002A = { isa = PBXBuildFile; fileRef = 000000000000000000000020; };
 	000000000000000000000001 = { isa = PBXProject; buildConfigurationList = 000000000000000000000008; compatibilityVersion = "Xcode 14.0"; developmentRegion = ru; knownRegions = (ru, Base, en); mainGroup = 000000000000000000000003; productRefGroup = 000000000000000000000004; projectDirPath = ""; projectRoot = ""; targets = (000000000000000000000002,); };
 	000000000000000000000002 = { isa = PBXNativeTarget; buildConfigurationList = 000000000000000000000009; buildPhases = (000000000000000000000005,000000000000000000000006,000000000000000000000007,000000000000000000000029,); buildRules = (); dependencies = (); name = PaperTheatre; productName = PaperTheatre; productReference = 000000000000000000000014; productType = "com.apple.product-type.application"; };
-	000000000000000000000003 = { isa = PBXGroup; children = (000000000000000000000064,000000000000000000000065,000000000000000000000066,000000000000000000000067,000000000000000000000068,000000000000000000000069,00000000000000000000006A,00000000000000000000006C,00000000000000000000006B,00000000000000000000001E,00000000000000000000001F,000000000000000000000020,000000000000000000000004,); sourceTree = "<group>"; };
+	000000000000000000000003 = { isa = PBXGroup; children = (00000000000000000000007A,000000000000000000000079,000000000000000000000077,000000000000000000000076,000000000000000000000075,000000000000000000000074,000000000000000000000073,000000000000000000000078,000000000000000000000072,000000000000000000000071,000000000000000000000070,00000000000000000000006D,000000000000000000000064,000000000000000000000065,000000000000000000000066,000000000000000000000067,000000000000000000000068,000000000000000000000069,00000000000000000000006A,00000000000000000000006C,00000000000000000000006B,00000000000000000000001E,00000000000000000000001F,000000000000000000000020,000000000000000000000004,); sourceTree = "<group>"; };
 	000000000000000000000004 = { isa = PBXGroup; children = (000000000000000000000014,); name = Products; sourceTree = "<group>"; };
 	000000000000000000000014 = { isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PaperTheatre.app; sourceTree = BUILT_PRODUCTS_DIR; };
-	000000000000000000000005 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (0000000000000000000000C8,0000000000000000000000C9,0000000000000000000000CA,0000000000000000000000CB,0000000000000000000000CC,0000000000000000000000CD,0000000000000000000000CE,0000000000000000000000D0,0000000000000000000000CF,); runOnlyForDeploymentPostprocessing = 0; };
+	000000000000000000000005 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (0000000000000000000000EA,0000000000000000000000E9,0000000000000000000000E7,0000000000000000000000E6,0000000000000000000000E5,0000000000000000000000E4,0000000000000000000000E3,0000000000000000000000E8,0000000000000000000000E2,0000000000000000000000E1,0000000000000000000000E0,0000000000000000000000D1,0000000000000000000000C8,0000000000000000000000C9,0000000000000000000000CA,0000000000000000000000CB,0000000000000000000000CC,0000000000000000000000CD,0000000000000000000000CE,0000000000000000000000D0,0000000000000000000000CF,); runOnlyForDeploymentPostprocessing = 0; };
 	000000000000000000000006 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 	000000000000000000000007 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000002A,); runOnlyForDeploymentPostprocessing = 0; };
 	000000000000000000000008 = { isa = XCConfigurationList; buildConfigurations = (000000000000000000000010,000000000000000000000011,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
@@ -53,6 +79,9 @@
     SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
     PRODUCT_NAME = "$(TARGET_NAME)";
     GENERATE_INFOPLIST_FILE = YES;
+    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Reader/Mac.entitlements;
+    INFOPLIST_KEY_NSMotionUsageDescription = "Наклон устройства меняет ракурс бумажных декораций во время чтения.";
+    INFOPLIST_KEY_NSAppleEventsUsageDescription = "На Mac кнопка Send to Kindle отправляет открытую книгу на ваш адрес Kindle через Почту.";
     INFOPLIST_KEY_CFBundleDisplayName = "Бумажный театр";
     INFOPLIST_KEY_UILaunchScreen_Generation = YES;
     INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -75,6 +104,9 @@
     SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
     PRODUCT_NAME = "$(TARGET_NAME)";
     GENERATE_INFOPLIST_FILE = YES;
+    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Reader/Mac.entitlements;
+    INFOPLIST_KEY_NSMotionUsageDescription = "Наклон устройства меняет ракурс бумажных декораций во время чтения.";
+    INFOPLIST_KEY_NSAppleEventsUsageDescription = "На Mac кнопка Send to Kindle отправляет открытую книгу на ваш адрес Kindle через Почту.";
     INFOPLIST_KEY_CFBundleDisplayName = "Бумажный театр";
     INFOPLIST_KEY_UILaunchScreen_Generation = YES;
     INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
